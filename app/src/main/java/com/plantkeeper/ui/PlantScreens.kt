@@ -8,11 +8,9 @@ import androidx.compose.runtime.derivedStateOf
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Agriculture
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Event
@@ -36,7 +33,6 @@ import androidx.compose.material.icons.outlined.Grain
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.LocalFlorist
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Recycling
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
 import com.plantkeeper.data.Plant
@@ -126,26 +123,16 @@ fun PlantDetailScreen(nav: NavController, id: String) {
             SectionCard("Hoe staat hij erbij?", p.status.icon, tint = statusColors(p.status).second) {
                 StatusPicker(p.status) { s -> scope.launch { dao.setStatus(p.id, s) } }
             }
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Fact(Icons.Outlined.Event, "Gezaaid", fmtDate(p.sowDate), Modifier.weight(1f), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                Fact(Icons.Outlined.LocationOn, "Locatie", p.location.ifBlank { "Onbekend" }, Modifier.weight(1f), pk.indoorContainer, pk.onIndoorContainer)
+            FactsCard {
+                val cs = MaterialTheme.colorScheme
+                FactRow(Icons.Outlined.Event, "Gezaaid", fmtDate(p.sowDate), cs.onPrimaryContainer, cs.primaryContainer)
+                FactRow(Icons.Outlined.LocationOn, "Locatie", p.location.ifBlank { "Onbekend" }, pk.onIndoorContainer, pk.indoorContainer)
                 val s = seed
                 if (s != null) {
-                    Fact(Icons.Outlined.Grain, "Zaad", "Bekijk zaad", Modifier.weight(1f), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer) {
-                        nav.navigate(Routes.seed(s.id))
-                    }
+                    FactRow(Icons.Outlined.Grain, "Zaad", s.name, cs.onSecondaryContainer, cs.secondaryContainer) { nav.navigate(Routes.seed(s.id)) }
                 } else {
-                    Fact(Icons.Outlined.LinkOff, "Zaad", "Geen", Modifier.weight(1f))
+                    FactRow(Icons.Outlined.LinkOff, "Zaad", "Losse plant", cs.onSurfaceVariant, cs.surfaceContainerHigh)
                 }
-            }
-            SectionCard("Oogst", Icons.Outlined.Agriculture, tint = statusColors(PlantStatus.GEOOGST).second) {
-                if (p.harvestDate != null || p.harvestText.isNotBlank()) {
-                    if (p.harvestDate != null) Text(fmtDate(p.harvestDate), style = MaterialTheme.typography.titleMedium)
-                    if (p.harvestText.isNotBlank()) Text(p.harvestText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    Hint("Nog niet geoogst. Vul een oogstdatum in via bewerken.")
-                }
-                HarvestSeedButton(nav, p)
             }
             if (p.notes.isNotBlank()) {
                 SectionCard("Notities", Icons.AutoMirrored.Outlined.StickyNote2) { Text(p.notes, style = MaterialTheme.typography.bodyMedium) }
@@ -172,12 +159,6 @@ fun PlantDetailScreen(nav: NavController, id: String) {
     }
 }
 
-/** Zaadgewinning: opent het zaadformulier, gekoppeld aan deze plant als moederplant. */
-@Composable
-private fun HarvestSeedButton(nav: NavController, plant: Plant) {
-    PkButton("Maak zaad van deze plant", { nav.navigate(Routes.seedForm(mother = plant.id)) }, icon = Icons.Outlined.Recycling, kind = ButtonKind.Tonal)
-}
-
 // ---------- Formulier ----------
 
 @Composable
@@ -186,6 +167,7 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
     val dao = app.db.dao()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val seeds by dao.seeds().collectAsState(initial = emptyList())
 
     var loaded by rememberSaveable { mutableStateOf(false) }
@@ -201,6 +183,7 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var celebrate by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(id) {
         if (loaded) return@LaunchedEffect
@@ -216,6 +199,7 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
     }
 
     fun save() {
+        focus.clearFocus() // toetsenbord dicht, zodat het niet over een melding of animatie blijft hangen
         error = when {
             name.isBlank() -> "Vul een naam in."
             sowDate == null -> "Kies een zaaidatum."
@@ -234,7 +218,8 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
                     ),
                 )
                 if (newPhoto != null) app.photos.delete(photo)
-                nav.popBackStack()
+                // Een nieuwe zaai krijgt een feestje; bewerken gaat gewoon terug.
+                if (id == null) celebrate = name.trim() else nav.popBackStack()
             } catch (e: Exception) {
                 error = "Opslaan mislukt: ${e.message}"
                 saving = false
@@ -242,6 +227,7 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     PkScaffold(
         title = if (id != null) "Plant bewerken" else "Nieuwe plant",
         onBack = { nav.popBackStack() },
@@ -276,14 +262,13 @@ fun PlantFormScreen(nav: NavController, id: String?, seedId: String?) {
             SectionCard("Status", status.icon, tint = statusColors(status).second) {
                 StatusPicker(status) { status = it }
             }
-            SectionCard("Oogst", Icons.Outlined.Agriculture, tint = statusColors(PlantStatus.GEOOGST).second) {
-                DateField("Oogstdatum", harvestDate, { harvestDate = it }, Modifier.fillMaxWidth(), clearable = true)
-                Field("Hoeveelheid en notitie", harvestText, { harvestText = it }, placeholder = "Bijvoorbeeld 2 kg, mooie vruchten", imeAction = ImeAction.Done)
-            }
             SectionCard("Notities", Icons.AutoMirrored.Outlined.StickyNote2) {
                 Field("Notities", notes, { notes = it }, singleLine = false)
             }
             Spacer(Modifier.height(Space.xl))
         }
     }
+    celebrate?.let { Celebration("Gezaaid!", it) { nav.popBackStack() } }
+    }
 }
+
